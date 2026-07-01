@@ -1,0 +1,183 @@
+<script>
+(function() {
+
+  window.dataLayer = window.dataLayer || [];
+  var options = { event_name: "generate_lead" };
+
+  function pushEvent(eventName, payload) {
+    var base = {
+      event: eventName,
+      page_path: window.location.pathname,
+      page_title: document.title
+    };
+
+    if (payload) {
+      for (var key in payload) {
+        if (payload.hasOwnProperty(key)) {
+          base[key] = payload[key];
+        }
+      }
+    }
+
+    window.dataLayer.push(base);
+  }
+
+  /* -----------------------------
+     HUBSPOT V4 SUBMISSION ONLY
+  ----------------------------- */
+  if (typeof HubspotFormsV4 !== 'undefined') {
+    window.addEventListener("hs-form-event:on-submission:success", function(event) {
+
+      if (!HubspotFormsV4 || !HubspotFormsV4.getFormFromEvent) return;
+
+      var form = HubspotFormsV4.getFormFromEvent(event);
+      if (!form || !form.getFormFieldValues) return;
+
+      form.getFormFieldValues().then(function(fieldValues){
+
+        pushEvent(options.event_name, {
+          hubspot_version: 'v4',
+          form_id: form.getFormId ? form.getFormId() : null,
+          instance_id: form.getInstanceId ? form.getInstanceId() : null,
+          conversion_id: form.getConversionId ? form.getConversionId() : null,
+          user_data: normalizeUserData(fieldValues, 'v4'),
+          other_properties: getOtherProperties(fieldValues, 'v4')
+        });
+
+      });
+
+    });
+  }
+
+  /* -----------------------------
+     HUBSPOT V3 SUBMISSION ONLY
+  ----------------------------- */
+  window.addEventListener('message', function(event) {
+
+    if (!event || !event.data) return;
+    if (event.data.type !== "hsFormCallback") return;
+    if (event.data.eventName !== "onFormSubmitted") return;
+
+    var submissionValues = {};
+    var conversionId = null;
+
+    if (event.data.data) {
+      if (event.data.data.submissionValues) {
+        submissionValues = event.data.data.submissionValues;
+      }
+      if (event.data.data.conversionId) {
+        conversionId = event.data.data.conversionId;
+      }
+    }
+
+    pushEvent(options.event_name, {
+      hubspot_version: 'v3',
+      form_id: event.data.id,
+      conversion_id: conversionId,
+      user_data: normalizeUserData(submissionValues, 'v3'),
+      other_properties: getOtherProperties(submissionValues, 'v3')
+    });
+
+  });
+
+  /* -----------------------------
+     HELPER FUNCTIONS
+  ----------------------------- */
+  function getOtherProperties(fieldValues, version) {
+
+    var other_properties = {};
+    var exclude = [
+      'email','phone','mobilephone','firstname','lastname',
+      'address','city','state','country','zip'
+    ];
+
+    if (version === 'v4' && fieldValues && fieldValues.length) {
+      for (var i = 0; i < fieldValues.length; i++) {
+        var field = fieldValues[i];
+        if (!field || !field.name) continue;
+
+        var cleanName = field.name.split('/').pop();
+        if (exclude.indexOf(cleanName) === -1 && field.value) {
+          other_properties[cleanName] = field.value;
+        }
+      }
+    }
+
+    if (version === 'v3') {
+      for (var key in fieldValues) {
+        if (fieldValues.hasOwnProperty(key) &&
+            fieldValues[key] &&
+            exclude.indexOf(key) === -1 &&
+            key !== 'hs_context' &&
+            key !== 'g-recaptcha-response') {
+
+          var cleanKey = key.indexOf('/') > -1
+            ? key.split('/').pop()
+            : key;
+
+          other_properties[cleanKey] = fieldValues[key];
+        }
+      }
+    }
+
+    return other_properties;
+  }
+
+  function normalizeUserData(fieldValues, version) {
+
+    var user_data = {};
+
+    var fieldMap = {
+      email: 'email_address',
+      phone: 'phone_number',
+      mobilephone: 'phone_number',
+      firstname: 'address.first_name',
+      lastname: 'address.last_name',
+      address: 'address.street',
+      city: 'address.city',
+      state: 'address.region',
+      country: 'address.country',
+      zip: 'address.postal_code'
+    };
+
+    function assignValue(path, value) {
+      var keys = path.split('.');
+      if (keys.length === 1) {
+        user_data[keys[0]] = value;
+      } else if (keys.length === 2) {
+        if (!user_data[keys[0]]) {
+          user_data[keys[0]] = {};
+        }
+        user_data[keys[0]][keys[1]] = value;
+      }
+    }
+
+    if (version === 'v4' && fieldValues && fieldValues.length) {
+      for (var i = 0; i < fieldValues.length; i++) {
+        var field = fieldValues[i];
+        if (!field || !field.name) continue;
+
+        var cleanName = field.name.split('/').pop();
+        var mapped = fieldMap[cleanName];
+        if (mapped && field.value) {
+          assignValue(mapped, field.value);
+        }
+      }
+    }
+
+    if (version === 'v3') {
+      for (var key in fieldValues) {
+        if (fieldValues.hasOwnProperty(key) && fieldValues[key]) {
+          var mappedPath = fieldMap[key];
+          if (mappedPath) {
+            assignValue(mappedPath, fieldValues[key]);
+          }
+        }
+      }
+    }
+
+    return user_data;
+  }
+
+})();
+</script>
